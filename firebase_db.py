@@ -168,8 +168,8 @@ def default_settings() -> dict[str, Any]:
         "daily_limit": 24,
         "next_post_at": 0,
         "last_post_at": 0,
-        "hdr_mode": "hdr_boost",  # "hdr_boost" | "hdr_cinema" | "original"
-        "smart_vertical_frame": True,
+        "hdr_mode": "original",
+        "smart_vertical_frame": False,
         "target_fps": 30,
         "caption_mode": "auto",  # "auto" | "manual_plus_auto" | "manual_only" | "empty"
         "hashtag_count": 8,
@@ -293,6 +293,12 @@ class FirebaseDB:
 
             if int(merged_settings.get("next_post_at") or 0) <= 0:
                 merged_settings["next_post_at"] = self._calc_next_post_ts(merged_settings)
+
+            # Og'ir HDR qayta kodlash Render Free CPU da timeout bergani uchun original HD ga o'tkazamiz
+            if merged_settings.get("hdr_mode") in {"hdr_boost", "hdr_cinema"}:
+                merged_settings["hdr_mode"] = "original"
+                merged_settings["target_fps"] = 30
+                merged_settings["smart_vertical_frame"] = False
 
             self._settings = merged_settings
 

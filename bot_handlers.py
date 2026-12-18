@@ -58,11 +58,11 @@ def _mode_label(mode: str) -> str:
 
 def _hdr_label(mode: str) -> str:
     return {
-        "hdr_boost": "✨ HDR Boost (1080p Vivid)",
-        "hdr_cinema": "🎬 HDR Cinema (Kinematografik)",
-        "original": "⚡ Original (Tezkor)",
-        "inherit": "⚙️ Umumiy sozlama",
-    }.get(mode, mode)
+        "original": "⚡ Asl HD Sifat (Tezkor)",
+        "inherit": "⚡ Asl HD Sifat (Tezkor)",
+        "hdr_boost": "⚡ Asl HD Sifat (Tezkor)",
+        "hdr_cinema": "⚡ Asl HD Sifat (Tezkor)",
+    }.get(mode, "⚡ Asl HD Sifat (Tezkor)")
 
 
 def _niche_label(niche: str) -> str:
@@ -173,7 +173,7 @@ def register_handlers(
             types.InlineKeyboardButton("#️⃣ Hashtag va Izoh", callback_data="m:tags"),
         )
         kb.add(
-            types.InlineKeyboardButton("🎬 HDR va Sifat", callback_data="m:hdr"),
+            types.InlineKeyboardButton("🎬 Video Sifati", callback_data="m:hdr"),
             types.InlineKeyboardButton("💬 Avto-Javob", callback_data="m:reply"),
         )
         kb.add(
@@ -252,7 +252,7 @@ def register_handlers(
             f"#️⃣ <b>Izoh rejimi:</b> {_esc(_mode_label(item['caption_mode']))}\n"
             f"✍️ <b>Qo'lda izoh:</b> {cap_preview}\n"
             f"🏷 <b>Maxsus #tag:</b> {tag_preview}\n"
-            f"✨ <b>HDR rejimi:</b> {_esc(_hdr_label(item['hdr_mode']))}"
+            f"⚡ <b>Sifat:</b> {_esc(_hdr_label(item['hdr_mode']))}"
             f"{err_line}"
         )
 
@@ -263,7 +263,6 @@ def register_handlers(
         )
         kb.add(
             types.InlineKeyboardButton("🔄 Izoh rejimini almashtirish", callback_data=f"q:mode:{qid}"),
-            types.InlineKeyboardButton("✨ HDR almashtirish", callback_data=f"q:hdr:{qid}"),
         )
         kb.add(
             types.InlineKeyboardButton("✏️ Izoh yozish", callback_data=f"q:ec:{qid}"),
@@ -384,27 +383,14 @@ def register_handlers(
         return text, kb
 
     def render_hdr() -> tuple[str, types.InlineKeyboardMarkup]:
-        s = db.get_settings()
         text = (
-            "🎬 <b>HDR va Video Sifati</b>\n\n"
-            f"• <b>Sifat rejimi:</b> {_esc(_hdr_label(str(s.get('hdr_mode'))))}\n"
-            f"• <b>9:16 Blur Ramka:</b> {'✅ Yoqilgan' if s.get('smart_vertical_frame') else '⏸ O‘chirilgan'}\n"
-            f"• <b>Kadr tezligi:</b> {s.get('target_fps')} FPS\n\n"
-            "<i>HDR Boost — rang, kontrast va tiniqlikni kuchaytirib 1080x1920 MP4 (AAC 192kbps) holatda tayyorlaydi.</i>"
+            "🎬 <b>Video Sifati</b>\n\n"
+            "• <b>Faol rejim:</b> ⚡ Asl HD Sifat (+faststart)\n\n"
+            "<i>Render Free protsessori sekin bo'lgani uchun og'ir HDR qayta kodlash olib tashlandi. "
+            "TikTok (HD suvsiz), Instagram va Telegram videolari asl sifatini yo'qotmagan holda "
+            "1 soniyada +faststart bilan Instagram Reels'ga uzatiladi.</i>"
         )
         kb = types.InlineKeyboardMarkup(row_width=1)
-        kb.add(
-            types.InlineKeyboardButton("✨ HDR Boost (1080p Vivid)", callback_data="h:mode:hdr_boost"),
-            types.InlineKeyboardButton("🎬 HDR Cinema (Kinematografik)", callback_data="h:mode:hdr_cinema"),
-            types.InlineKeyboardButton("⚡ Original (Tezkor / Qayta kodlamasdan)", callback_data="h:mode:original"),
-        )
-        kb.row(
-            types.InlineKeyboardButton(
-                f"🖼 9:16 Blur: {'ON' if s.get('smart_vertical_frame') else 'OFF'}",
-                callback_data="h:svf",
-            ),
-            types.InlineKeyboardButton(f"🎞 {s.get('target_fps')} FPS", callback_data="h:fps"),
-        )
         kb.add(types.InlineKeyboardButton("🔙 Bosh menyu", callback_data="m:home"))
         return text, kb
 
@@ -1042,7 +1028,7 @@ def register_handlers(
                     return
                 m = bot.send_message(
                     chat_id,
-                    f"⏳ <b>Navbatdagi video HDR qilib joylanmoqda...</b>\n🎬 {_esc(nxt['title'])}",
+                    f"⏳ <b>1/3: Navbatdagi video tayyorlanmoqda...</b>\n🎬 {_esc(nxt['title'])}",
                     parse_mode="HTML",
                 )
                 _run_publish_async(chat_id, qid=nxt["id"], notice_msg_id=m.message_id)
@@ -1070,7 +1056,7 @@ def register_handlers(
                 _safe_edit(
                     chat_id,
                     msg_id,
-                    "⏳ <b>Video HDR sifatda tayyorlanmoqda va Instagram'ga yuklanmoqda...</b>",
+                    "⏳ <b>1/3: Video yuklab olinmoqda...</b>",
                     types.InlineKeyboardMarkup(),
                 )
                 _run_publish_async(chat_id, qid=qid, notice_msg_id=msg_id)

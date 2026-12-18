@@ -411,98 +411,64 @@ def download_from_url(url: str, dest_path: Path) -> Path:
 def process_video_hdr(
     raw_path: Path,
     out_path: Path,
-    hdr_mode: str = "hdr_boost",
-    smart_vertical_frame: bool = True,
+    hdr_mode: str = "original",
+    smart_vertical_frame: bool = False,
     target_fps: int = 30,
 ) -> Path:
-    """Videoni Render Free (512MB RAM) ga moslab HDR 1080p MP4 formatga o'tkazadi."""
+    """Videoni asl HD sifatda (qayta kodlamasdan, +faststart bilan) Reels'ga tayyorlaydi."""
     ffmpeg = _get_ffmpeg_exe()
     if not ffmpeg:
-        log.warning("ffmpeg topilmadi — video asl holicha uzatiladi.")
         shutil.copy2(raw_path, out_path)
         return out_path
 
     info = _probe_video(raw_path)
-    w = int(info.get("width") or 0)
-    h = int(info.get("height") or 0)
-    has_audio = bool(info.get("has_audio"))
-    fps = 60 if int(target_fps) >= 50 else 30
+    vcodec = str(info.get("vcodec") or "").lower()
+    is_mp4_h264 = (vcodec == "h264" or raw_path.suffix.lower() in {".mp4", ".mov", ".m4v"})
 
-    if hdr_mode == "original":
-        if info.get("vcodec") == "h264" and raw_path.suffix.lower() == ".mp4":
-            cmd = [ffmpeg, "-y", "-i", str(raw_path), "-c", "copy", "-movflags", "+faststart", str(out_path)]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
-            if res.returncode == 0 and out_path.is_file():
+    # Asl sifatni saqlagan holda 1 soniyadan kam vaqtda +faststart remux qilamiz
+    if is_mp4_h264:
+        cmd = [ffmpeg, "-y", "-i", str(raw_path), "-c", "copy", "-movflags", "+faststart", str(out_path)]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            if res.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 1024:
                 return out_path
+        except Exception as e:
+            log.warning("faststart remux o'tkazib yuborildi: %s", e)
         shutil.copy2(raw_path, out_path)
         return out_path
 
-    is_near_vertical = (w > 0 and h > 0 and (h / max(1, w)) >= 1.45)
-
-    grade = (
-        "eq=contrast=1.10:brightness=0.02:saturation=1.22:gamma=1.03,unsharp=5:5:0.7:3:3:0.3"
-        if hdr_mode == "hdr_boost"
-        else "eq=contrast=1.07:brightness=0.01:saturation=1.14:gamma=0.98,unsharp=3:3:0.5:3:3:0.3"
-    )
-
-    # Low-RAM Blur: fonni 270x480 ga kichraytirib blur qilib keyin 1080x1920 ga ko'taramiz (16x kam RAM!)
-    if smart_vertical_frame and not is_near_vertical and w > 0 and h > 0:
-        vf = (
-            f"split[bg][fg];"
-            f"[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,"
-            f"scale=1080:1920:flags=bilinear[b];"
-            f"[fg]scale=1080:1920:force_original_aspect_ratio=decrease,{grade}[f];"
-            f"[b][f]overlay=(W-w)/2:(H-h)/2,fps={fps},format=yuv420p,setsar=1"
-        )
-    else:
-        vf = (
-            f"scale=1080:1920:force_original_aspect_ratio=decrease,"
-            f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,"
-            f"{grade},fps={fps},format=yuv420p,setsar=1"
-        )
-
+    # Faqat H.264 bo'lmagan noyob formatlar (.webm/.mkv) uchun yengil ultrafast konvertatsiya
+    has_audio = bool(info.get("has_audio"))
     cmd = [
         ffmpeg,
         "-y",
         "-i",
         str(raw_path),
-        "-vf",
-        vf,
         "-c:v",
         "libx264",
-        "-profile:v",
-        "high",
-        "-level",
-        "4.1",
-        "-crf",
-        "19" if hdr_mode == "hdr_boost" else "18",
-        "-maxrate",
-        "6M",
-        "-bufsize",
-        "8M",
+        "-pix_fmt",
+        "yuv420p",
         "-preset",
-        "veryfast",
+        "ultrafast",
+        "-crf",
+        "21",
         "-threads",
         "1",
-        "-rc-lookahead",
-        "10",
     ]
-
     if has_audio:
-        cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"])
+        cmd.extend(["-c:a", "aac", "-b:a", "192k"])
     else:
         cmd.append("-an")
-
     cmd.extend(["-movflags", "+faststart", str(out_path)])
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=150, check=False)
-    if proc.returncode != 0 or not out_path.is_file():
-        err = (proc.stderr or "")[-250:]
-        log.warning("FFmpeg HDR xato (code=%s), original MP4 ga qaytilmoqda: %s", proc.returncode, err)
-        if raw_path.suffix.lower() == ".mp4" and raw_path.is_file():
-            shutil.copy2(raw_path, out_path)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+        if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 1024:
             return out_path
-        raise VideoError(f"FFmpeg HDR qayta ishlashda xato: {err}")
+    except Exception as e:
+        log.warning("Ultrafast konvertatsiya xatosi: %s", e)
+
+    shutil.copy2(raw_path, out_path)
     return out_path
 
 
@@ -513,11 +479,11 @@ def prepare_media_for_publish(
     registry: TempMediaRegistry,
     progress_cb: Callable[[str], None] | None = None,
 ) -> tuple[str, Path]:
-    """Video manbasini yuklaydi, HDR formatlaydi va TempMediaRegistry tokeni qaytaradi."""
+    """Video manbasini yuklaydi, asl HD sifatda tayyorlaydi va token qaytaradi."""
     registry.cleanup_expired()
     job_tag = f"{item.get('id', 'vid')}_{secrets.token_hex(3)}"
     raw_path = registry.base_dir / f"{job_tag}_raw.mp4"
-    out_path = registry.base_dir / f"{job_tag}_hdr.mp4"
+    out_path = registry.base_dir / f"{job_tag}_ready.mp4"
 
     try:
         src_type = str(item.get("source_type") or "direct_url")
@@ -533,20 +499,15 @@ def prepare_media_for_publish(
         else:
             download_from_url(src_ref, raw_path)
 
-        hdr_mode = str(item.get("hdr_mode") or "inherit")
-        if hdr_mode == "inherit":
-            hdr_mode = str(settings.get("hdr_mode") or "hdr_boost")
-
         if progress_cb:
-            label = "✨ 2/3: HDR sifatga keltirilmoqda..." if hdr_mode != "original" else "⚡ 2/3: Video tayyorlanmoqda..."
-            progress_cb(label)
+            progress_cb("⚡ 2/3: Asl HD sifatda tayyorlanmoqda...")
 
         process_video_hdr(
             raw_path=raw_path,
             out_path=out_path,
-            hdr_mode=hdr_mode,
-            smart_vertical_frame=bool(settings.get("smart_vertical_frame", True)),
-            target_fps=int(settings.get("target_fps") or 30),
+            hdr_mode="original",
+            smart_vertical_frame=False,
+            target_fps=30,
         )
         token = registry.register(out_path)
         return token, out_path
