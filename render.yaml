@@ -7,8 +7,6 @@ services:
     envVars:
       - key: BOT_TOKEN
         sync: false
-      - key: FIREBASE_DB_URL
-        sync: false
       - key: ZAPIER_WEBHOOK_URL
         sync: false
       - key: IG_ACCESS_TOKEN
@@ -17,6 +15,8 @@ services:
         sync: false
       - key: APP_SECRET
         sync: false
+      - key: FIREBASE_DB_URL
+        value: https://instabot-7761b-default-rtdb.firebaseio.com
       - key: ADMIN_IDS
         value: "8426582765"
       - key: BOT_USERNAME
