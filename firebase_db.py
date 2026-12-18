@@ -226,6 +226,7 @@ class FirebaseDB:
         self._ig_cache: dict[str, Any] = {}
         self._stats: dict[str, Any] = _default_stats()
         self._admin_states: dict[str, dict[str, Any]] = {}
+        self._pending_drafts: dict[str, dict[str, Any]] = {}
         self._connected: bool = False
         self._last_error: str = ""
 
@@ -317,13 +318,23 @@ class FirebaseDB:
                 rules["defaults"] = [str(x) for x in stored_rules["defaults"] if str(x).strip()]
             self._autoreply_rules = rules
 
+            recovered_patches: dict[str, dict[str, Any]] = {}
             self._queue = {}
             for qid, qval in _as_dict(root.get("queue")).items():
                 if isinstance(qval, dict):
                     item = self._normalize_queue_item(qid, qval)
-                    # Qayta ishga tushganda 'publishing' da osilib qolganlarni qayta 'pending' qilamiz
+                    # Qayta ishga tushganda 'publishing' da uzilib qolganlarni tiklaymiz
                     if item["status"] == "publishing":
-                        item["status"] = "pending"
+                        if int(item.get("attempts") or 0) >= 3:
+                            item["status"] = "failed"
+                            if not item.get("last_error"):
+                                item["last_error"] = "Oldingi urinishda server uzilib qoldi (RAM/Timeout)."
+                        else:
+                            item["status"] = "pending"
+                        recovered_patches[qid] = {
+                            "status": item["status"],
+                            "last_error": item["last_error"],
+                        }
                     self._queue[qid] = item
 
             self._history = {}
@@ -343,6 +354,12 @@ class FirebaseDB:
             self._admin_states = {
                 str(k): v for k, v in _as_dict(root.get("admin_states")).items() if isinstance(v, dict)
             }
+            self._pending_drafts = {
+                str(k): v for k, v in _as_dict(root.get("pending_drafts")).items() if isinstance(v, dict)
+            }
+
+        for r_qid, r_patch in recovered_patches.items():
+            self._safe_write("PATCH", f"queue/{r_qid}", r_patch)
 
         # Yangi/to'ldirilgan defaultlarni Firebase'ga sinxronlaymiz
         self._safe_write("PUT", "settings", self._settings)
@@ -768,3 +785,39 @@ class FirebaseDB:
         with self._lock:
             st = self._admin_states.get(str(admin_id))
             return dict(st) if st else None
+
+    # --- Multi-draft intake store ---
+
+    def save_pending_draft(self, draft: dict[str, Any]) -> str:
+        did = f"d_{secrets.token_hex(4)}"
+        rec = dict(draft)
+        rec["saved_at"] = int(time.time())
+        trimmed = False
+        with self._lock:
+            self._pending_drafts[did] = rec
+            if len(self._pending_drafts) > 25:
+                oldest = sorted(
+                    self._pending_drafts.items(),
+                    key=lambda kv: int(kv[1].get("saved_at") or 0),
+                )
+                for old_id, _ in oldest[: len(self._pending_drafts) - 25]:
+                    self._pending_drafts.pop(old_id, None)
+                trimmed = True
+        if trimmed:
+            self._safe_write("PUT", "pending_drafts", self._pending_drafts)
+        else:
+            self._safe_write("PUT", f"pending_drafts/{did}", rec)
+        return did
+
+    def get_pending_draft(self, draft_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            d = self._pending_drafts.get(str(draft_id))
+            return dict(d) if d else None
+
+    def pop_pending_draft(self, draft_id: str) -> dict[str, Any] | None:
+        key = str(draft_id)
+        with self._lock:
+            d = self._pending_drafts.pop(key, None)
+        if d is not None:
+            self._safe_write("DELETE", f"pending_drafts/{key}", None)
+        return dict(d) if d else None

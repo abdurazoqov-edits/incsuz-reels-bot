@@ -531,19 +531,46 @@ def register_handlers(
     # ------------------------------------------------------------------
 
     def _run_publish_async(chat_id: int, qid: str | None = None, notice_msg_id: int | None = None) -> None:
+        last_progress = {"text": ""}
+
+        def _progress(stage_text: str) -> None:
+            if not notice_msg_id or stage_text == last_progress["text"]:
+                return
+            last_progress["text"] = stage_text
+            try:
+                bot.edit_message_text(
+                    f"⏳ <b>{_esc(stage_text)}</b>",
+                    chat_id=chat_id,
+                    message_id=notice_msg_id,
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+
         def _worker() -> None:
-            res = engine.publish_item(qid, manual=True) if qid else engine.publish_next(manual=True)
-            if res.get("ok"):
-                if res.get("pending"):
-                    msg = f"⏳ <b>Video Zapier'ga uzatildi:</b>\n🎬 {_esc(res.get('title'))}\n<i>{_esc(res.get('note'))}</i>"
+            try:
+                res = (
+                    engine.publish_item(qid, manual=True, progress_cb=_progress)
+                    if qid
+                    else engine.publish_next(manual=True, progress_cb=_progress)
+                )
+                if res.get("ok"):
+                    if res.get("pending"):
+                        msg = (
+                            f"⏳ <b>Video Zapier'ga uzatildi:</b>\n🎬 {_esc(res.get('title'))}\n"
+                            f"<i>{_esc(res.get('note'))}</i>"
+                        )
+                    else:
+                        msg = f"✅ <b>Reels muvaffaqiyatli joylandi!</b>\n🎬 {_esc(res.get('title'))}"
+                        if res.get("permalink"):
+                            msg += f"\n🔗 {res['permalink']}"
+                        if res.get("caption"):
+                            msg += f"\n\n<i>{_esc(str(res['caption'])[:250])}</i>"
                 else:
-                    msg = f"✅ <b>Reels muvaffaqiyatli joylandi!</b>\n🎬 {_esc(res.get('title'))}"
-                    if res.get("permalink"):
-                        msg += f"\n🔗 {res['permalink']}"
-                    if res.get("caption"):
-                        msg += f"\n\n<i>{_esc(str(res['caption'])[:250])}</i>"
-            else:
-                msg = f"❌ <b>Joylashda xatolik:</b>\n{_esc(res.get('error'))}"
+                    msg = f"❌ <b>Joylashda xatolik:</b>\n{_esc(res.get('error'))}"
+            except Exception as exc:
+                log.exception("Publish worker kutilmagan xato:")
+                msg = f"❌ <b>Kutilmagan xatolik:</b>\n{_esc(exc)}"
 
             if notice_msg_id:
                 try:
@@ -551,7 +578,10 @@ def register_handlers(
                     return
                 except Exception:
                     pass
-            bot.send_message(chat_id, msg, parse_mode="HTML")
+            try:
+                bot.send_message(chat_id, msg, parse_mode="HTML")
+            except Exception as e:
+                log.warning("Natija xabarini yuborishda xato: %s", e)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -611,17 +641,17 @@ def register_handlers(
             )
             return
 
-        db.set_admin_state(uid, {"action": "pending_intake", "draft": draft})
+        did = db.save_pending_draft(draft)
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(
-            types.InlineKeyboardButton("🚀 Hozir joylash", callback_data="d:post"),
-            types.InlineKeyboardButton("📥 Navbatga (Avto #rek)", callback_data="d:qauto"),
+            types.InlineKeyboardButton("🚀 Hozir joylash", callback_data=f"d:post:{did}"),
+            types.InlineKeyboardButton("📥 Navbatga (Avto #rek)", callback_data=f"d:qauto:{did}"),
         )
         kb.add(
-            types.InlineKeyboardButton("✏️ Izoh bilan qo'shish", callback_data="d:qedit"),
-            types.InlineKeyboardButton("🚫 Izohsiz (Tashlab ketish)", callback_data="d:qempty"),
+            types.InlineKeyboardButton("✏️ Izoh bilan qo'shish", callback_data=f"d:qedit:{did}"),
+            types.InlineKeyboardButton("🚫 Izohsiz (Tashlab ketish)", callback_data=f"d:qempty:{did}"),
         )
-        kb.add(types.InlineKeyboardButton("❌ Bekor qilish", callback_data="d:cancel"))
+        kb.add(types.InlineKeyboardButton("❌ Bekor qilish", callback_data=f"d:cancel:{did}"))
 
         extra = f"\n✍️ <b>Izoh:</b> {_esc(draft.get('custom_caption'))}" if draft.get("custom_caption") else ""
         bot.send_message(
@@ -943,19 +973,34 @@ def register_handlers(
 
         # --- Draft intake actions ---
         if parts[0] == "d":
-            st = db.get_admin_state(uid) or {}
-            draft = dict(st.get("draft") or {})
-            if parts[1] == "cancel" or not draft:
+            did = parts[2] if len(parts) > 2 else ""
+            if parts[1] == "cancel":
+                if did:
+                    db.pop_pending_draft(did)
                 db.set_admin_state(uid, None)
                 _safe_edit(chat_id, msg_id, "❌ Bekor qilindi.", types.InlineKeyboardMarkup())
                 return
+
+            draft = db.get_pending_draft(did) if did else None
+            if not draft:
+                st = db.get_admin_state(uid) or {}
+                draft = dict(st.get("draft") or {}) if st.get("draft") else None
+            if not draft:
+                _safe_edit(chat_id, msg_id, "⚠️ Bu video muddati tugagan — iltimos qayta yuboring.", types.InlineKeyboardMarkup())
+                return
+            draft.pop("saved_at", None)
+
             if parts[1] == "qauto":
+                if did:
+                    db.pop_pending_draft(did)
                 item = db.add_queue_item(**draft)
                 db.set_admin_state(uid, None)
                 text, kb = render_queue_item(item["id"])
                 _safe_edit(chat_id, msg_id, f"✅ Navbatga qo'shildi!\n\n{text}", kb)
                 return
             if parts[1] == "qempty":
+                if did:
+                    db.pop_pending_draft(did)
                 draft["caption_mode"] = "empty"
                 item = db.add_queue_item(**draft)
                 db.set_admin_state(uid, None)
@@ -963,6 +1008,8 @@ def register_handlers(
                 _safe_edit(chat_id, msg_id, f"✅ Izohsiz navbatga qo'shildi!\n\n{text}", kb)
                 return
             if parts[1] == "qedit":
+                if did:
+                    db.pop_pending_draft(did)
                 db.set_admin_state(uid, {"action": "draft_caption", "draft": draft})
                 _safe_edit(
                     chat_id,
@@ -972,12 +1019,14 @@ def register_handlers(
                 )
                 return
             if parts[1] == "post":
+                if did:
+                    db.pop_pending_draft(did)
                 item = db.add_queue_item(**draft, priority=9999)
                 db.set_admin_state(uid, None)
                 _safe_edit(
                     chat_id,
                     msg_id,
-                    f"⏳ <b>HDR formatlanmoqda va @incsuz ga joylanmoqda...</b>\n🎬 {_esc(item['title'])}",
+                    f"⏳ <b>1/3: Tayyorlanmoqda...</b>\n🎬 {_esc(item['title'])}",
                     types.InlineKeyboardMarkup(),
                 )
                 _run_publish_async(chat_id, qid=item["id"], notice_msg_id=msg_id)

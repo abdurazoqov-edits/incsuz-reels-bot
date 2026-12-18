@@ -68,7 +68,12 @@ class ReelsAutomationEngine:
             return True
         return start_h <= now_h < end_h
 
-    def publish_item(self, qid: str, manual: bool = False) -> dict[str, Any]:
+    def publish_item(
+        self,
+        qid: str,
+        manual: bool = False,
+        progress_cb: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
         """Navbatdagi yoki tanlangan bitta videoni HDR formatlab Instagramga joylaydi."""
         if not self._publish_lock.acquire(blocking=False):
             return {"ok": False, "error": "Hozir boshqa video yuklanmoqda, biroz kuting."}
@@ -108,9 +113,13 @@ class ReelsAutomationEngine:
                 item=item,
                 settings=settings,
                 registry=self.registry,
+                progress_cb=progress_cb,
             )
             video_url = f"{public_base}/media/{media_token}.mp4"
             caption, used_tags = build_post_caption(self.db, item=item)
+
+            if progress_cb:
+                progress_cb("📤 3/3: @incsuz Instagram sahifasiga joylanmoqda...")
 
             result = self.ig.publish_reel(
                 video_url=video_url,
@@ -178,11 +187,15 @@ class ReelsAutomationEngine:
                 self.registry.release(media_token)
             self._publish_lock.release()
 
-    def publish_next(self, manual: bool = False) -> dict[str, Any]:
+    def publish_next(
+        self,
+        manual: bool = False,
+        progress_cb: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
         nxt = self.db.next_pending_item()
         if not nxt:
             return {"ok": False, "error": "Navbat bo'sh — joylash uchun video yo'q."}
-        return self.publish_item(str(nxt["id"]), manual=manual)
+        return self.publish_item(str(nxt["id"]), manual=manual, progress_cb=progress_cb)
 
     def check_and_reply_comments(self) -> dict[str, Any]:
         """Yangi kommentariyalarni tekshiradi va avto-javob yuboradi."""

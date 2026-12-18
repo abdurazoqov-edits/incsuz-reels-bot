@@ -232,6 +232,42 @@ class TestPublisherAndAutoReply(unittest.TestCase):
             second = engine.check_and_reply_comments()
             self.assertEqual(second["replied"], 0)
 
+    def test_multi_draft_isolation_and_crash_recovery(self) -> None:
+        db = FirebaseDB(base_url="")
+        d1 = db.save_pending_draft({"source_type": "telegram_file", "source_ref": "F1", "title": "Birinchi"})
+        d2 = db.save_pending_draft({"source_type": "instagram_url", "source_ref": "https://instagram.com/reel/1", "title": "Ikkinchi"})
+        self.assertNotEqual(d1, d2)
+        self.assertEqual(db.get_pending_draft(d1)["title"], "Birinchi")
+        self.assertEqual(db.pop_pending_draft(d2)["title"], "Ikkinchi")
+        self.assertIsNone(db.get_pending_draft(d2))
+
+        # Crash recovery: attempts >= 3 publishing -> failed; attempts < 3 publishing -> pending
+        db_rec = FirebaseDB(base_url="https://mock-firebase.local")
+        fake_root = {
+            "settings": {},
+            "queue": {
+                "q_stuck": {"id": "q_stuck", "status": "publishing", "attempts": 4, "source_ref": "u1"},
+                "q_retry": {"id": "q_retry", "status": "publishing", "attempts": 1, "source_ref": "u2"},
+            },
+        }
+        with patch.object(db_rec, "_req", return_value=fake_root), patch.object(db_rec, "_safe_write", return_value=True):
+            db_rec.connect()
+        self.assertEqual(db_rec.get_queue_item("q_stuck")["status"], "failed")
+        self.assertEqual(db_rec.get_queue_item("q_retry")["status"], "pending")
+
+    @patch("video_processor._download_tiktok_via_tikwm")
+    @patch("video_processor._run_ytdlp", side_effect=RuntimeError("status code 10231"))
+    @patch("video_processor._resolve_redirect_url", side_effect=lambda u: u)
+    def test_tiktok_10231_falls_back_to_tikwm(self, _res: MagicMock, _yt: MagicMock, mock_tikwm: MagicMock) -> None:
+        from video_processor import download_from_url
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "vid.mp4"
+            mock_tikwm.return_value = dest
+            out = download_from_url("https://www.tiktok.com/@a/video/7720243873250823463", dest)
+            self.assertEqual(out, dest)
+            mock_tikwm.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
