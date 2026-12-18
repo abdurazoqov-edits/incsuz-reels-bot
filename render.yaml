@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: incsuz-reels-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: FIREBASE_DB_URL
+        sync: false
+      - key: ZAPIER_WEBHOOK_URL
+        sync: false
+      - key: IG_ACCESS_TOKEN
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: APP_SECRET
+        sync: false
+      - key: ADMIN_IDS
+        value: "8426582765"
+      - key: BOT_USERNAME
+        value: Yumshoq_h_bot
+      - key: IG_USER_ID
+        value: "17841464703127192"
+      - key: IG_USERNAME
+        value: incsuz
+      - key: BOT_MODE
+        value: auto
+      - key: TZ
+        value: Asia/Tashkent
